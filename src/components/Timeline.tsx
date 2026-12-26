@@ -45,10 +45,22 @@ export function Timeline() {
     originStart: number
     originEnd: number
     beforeClips: TimelineClip[]
-    changed: boolean
   } | null>(null)
 
   const tickStep = pxPerSecond < 30 ? 5 : pxPerSecond < 50 ? 2 : 1
+  const finishDrag = () => {
+    const drag = dragRef.current
+    dragRef.current = null
+    if (!drag) return
+    const before = drag.beforeClips.find((item) => item.id === drag.clipId)
+    const after = useProjectStore.getState().clips.find((item) => item.id === drag.clipId)
+    if (!before || !after) return
+    // A drag against a limit or back to its origin must preserve redo.
+    if (before.start === after.start && before.trimIn === after.trimIn && before.trimOut === after.trimOut) return
+    commitHistorySnapshot(drag.beforeClips)
+    persist()
+  }
+
   const ticks = useMemo(() => rulerTicks(totalDuration, tickStep), [totalDuration, tickStep])
 
   const fitToScreen = () => {
@@ -86,10 +98,10 @@ export function Timeline() {
         >
           Redo
         </button>
-        <button className="btn" data-testid="split-clip" onClick={splitSelected}>
+        <button className="btn" data-testid="split-clip" disabled={!selectedClipId} onClick={splitSelected}>
           Split at playhead
         </button>
-        <button className="btn" data-testid="delete-clip" onClick={deleteSelected}>
+        <button className="btn" data-testid="delete-clip" disabled={!selectedClipId} onClick={deleteSelected}>
           Delete
         </button>
         <button className="btn" data-testid="add-text" onClick={addTextOverlay}>
@@ -97,6 +109,7 @@ export function Timeline() {
         </button>
         <button
           className="btn"
+          disabled={pxPerSecond <= 20}
           data-testid="zoom-out"
           onClick={() => setPxPerSecond(pxPerSecond / 1.25)}
           aria-label="Zoom timeline out"
@@ -105,6 +118,7 @@ export function Timeline() {
         </button>
         <button
           className="btn"
+          disabled={pxPerSecond >= 240}
           data-testid="zoom-in"
           onClick={() => setPxPerSecond(pxPerSecond * 1.25)}
           aria-label="Zoom timeline in"
@@ -132,7 +146,7 @@ export function Timeline() {
           Fit
         </button>
         <span style={{ color: 'var(--muted)', fontSize: 12, marginLeft: 'auto' }}>
-          Drag clips to move • drag edges to trim
+          Drag edges to trim • ? for shortcuts
         </span>
       </div>
       <div className="timeline-scroll" ref={scrollRef}>
@@ -210,7 +224,6 @@ export function Timeline() {
                           originStart: clip.start,
                           originEnd: clip.start + clip.duration,
                           beforeClips: clips.map((item) => ({ ...item })),
-                          changed: false,
                         }
                         event.currentTarget.setPointerCapture(event.pointerId)
                       }}
@@ -218,9 +231,6 @@ export function Timeline() {
                         const drag = dragRef.current
                         if (!drag || drag.clipId !== clip.id) return
                         const delta = (event.clientX - drag.originX) / pxPerSecond
-                        if (Math.abs(delta) > 0.001) {
-                          drag.changed = true
-                        }
                         if (drag.mode === 'move') {
                           moveClip(clip.id, drag.originStart + delta)
                         } else if (drag.mode === 'start') {
@@ -229,22 +239,8 @@ export function Timeline() {
                           trimClip(clip.id, 'end', drag.originEnd + delta)
                         }
                       }}
-                      onPointerUp={() => {
-                        const drag = dragRef.current
-                        dragRef.current = null
-                        if (drag?.changed) {
-                          commitHistorySnapshot(drag.beforeClips)
-                        }
-                        persist()
-                      }}
-                      onPointerCancel={() => {
-                        const drag = dragRef.current
-                        dragRef.current = null
-                        if (drag?.changed) {
-                          commitHistorySnapshot(drag.beforeClips)
-                        }
-                        persist()
-                      }}
+                      onPointerUp={finishDrag}
+                      onPointerCancel={finishDrag}
                     >
                       <span className="clip-handle start" data-handle="start" />
                       {clip.kind === 'text' ? clip.text : clip.name}
