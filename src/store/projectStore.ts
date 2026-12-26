@@ -82,6 +82,7 @@ interface EditorState {
   togglePlay: () => void
   setVolume: (volume: number) => void
   toggleMute: () => void
+  setCanvasSize: (width: number, height: number) => void
   selectClip: (id: string | null) => void
   importFiles: (files: FileList | File[]) => Promise<void>
   addAssetToTimeline: (assetId: string) => void
@@ -164,6 +165,11 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   setVolume: (volume) => set({ volume: clamp(volume, 0, 1), muted: volume === 0 ? get().muted : false }),
 
   toggleMute: () => set({ muted: !get().muted }),
+
+  setCanvasSize: (width, height) => {
+    set({ width, height })
+    get().persist()
+  },
 
   selectClip: (id) => set({ selectedClipId: id }),
 
