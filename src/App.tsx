@@ -13,6 +13,9 @@ export default function App() {
   const hydrate = useProjectStore((state) => state.hydrate)
   const hydrated = useProjectStore((state) => state.hydrated)
   const deleteSelected = useProjectStore((state) => state.deleteSelected)
+  const copySelected = useProjectStore((state) => state.copySelected)
+  const pasteClipboard = useProjectStore((state) => state.pasteClipboard)
+  const duplicateSelected = useProjectStore((state) => state.duplicateSelected)
   const selectedMarkerId = useProjectStore((state) => state.selectedMarkerId)
   const deleteMarker = useProjectStore((state) => state.deleteMarker)
   const addMarker = useProjectStore((state) => state.addMarker)
@@ -57,6 +60,21 @@ export default function App() {
         } else {
           undo()
         }
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c') {
+        event.preventDefault()
+        copySelected()
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') {
+        event.preventDefault()
+        pasteClipboard()
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'd') {
+        event.preventDefault()
+        duplicateSelected()
         return
       }
       if (event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'y') {
@@ -130,7 +148,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [addMarker, deleteMarker, deleteSelected, jumpToNextMarker, jumpToPrevMarker, pausePlayback, redo, selectedMarkerId, showShortcuts, shuttleBackward, shuttleForward, stepFrame, togglePlay, undo])
+  }, [addMarker, copySelected, deleteMarker, deleteSelected, duplicateSelected, jumpToNextMarker, jumpToPrevMarker, pasteClipboard, pausePlayback, redo, selectedMarkerId, showShortcuts, shuttleBackward, shuttleForward, stepFrame, togglePlay, undo])
 
   if (!hydrated) {
     return (
