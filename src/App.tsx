@@ -1,5 +1,5 @@
 import { canDeleteFromButton } from './lib/shortcuts'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Header } from './components/Header'
 import { Inspector } from './components/Inspector'
 import { MediaBin } from './components/MediaBin'
@@ -13,6 +13,12 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [mobileSheet, setMobileSheet] = useState<'media' | 'inspector' | null>(null)
   const layoutMode = useLayoutMode()
+  const phone = layoutMode === 'phone'
+  const mediaSheetRef = useRef<HTMLDivElement>(null)
+  const inspectorSheetRef = useRef<HTMLDivElement>(null)
+  const mediaButtonRef = useRef<HTMLButtonElement>(null)
+  const inspectorButtonRef = useRef<HTMLButtonElement>(null)
+  const previousSheet = useRef<typeof mobileSheet>(null)
   const hydrate = useProjectStore((state) => state.hydrate)
   const hydrated = useProjectStore((state) => state.hydrated)
   const deleteSelected = useProjectStore((state) => state.deleteSelected)
@@ -36,6 +42,23 @@ export default function App() {
     void hydrate()
   }, [hydrate])
 
+  useLayoutEffect(() => {
+    if (!phone) {
+      previousSheet.current = null
+      return
+    }
+    if (mobileSheet === 'media') {
+      mediaSheetRef.current?.focus()
+    } else if (mobileSheet === 'inspector') {
+      inspectorSheetRef.current?.focus()
+    } else if (previousSheet.current === 'media') {
+      mediaButtonRef.current?.focus()
+    } else if (previousSheet.current === 'inspector') {
+      inspectorButtonRef.current?.focus()
+    }
+    previousSheet.current = mobileSheet
+  }, [phone, mobileSheet])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey) return
@@ -50,6 +73,11 @@ export default function App() {
           event.preventDefault()
           setShowShortcuts(false)
         }
+        return
+      }
+      if (phone && mobileSheet && event.key === 'Escape') {
+        event.preventDefault()
+        setMobileSheet(null)
         return
       }
       const tag = target?.tagName ?? ''
@@ -151,7 +179,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [addMarker, copySelected, deleteMarker, deleteSelected, duplicateSelected, jumpToNextMarker, jumpToPrevMarker, pasteClipboard, pausePlayback, redo, selectedMarkerId, showShortcuts, shuttleBackward, shuttleForward, stepFrame, togglePlay, undo])
+  }, [addMarker, copySelected, deleteMarker, deleteSelected, duplicateSelected, jumpToNextMarker, jumpToPrevMarker, mobileSheet, pasteClipboard, pausePlayback, phone, redo, selectedMarkerId, showShortcuts, shuttleBackward, shuttleForward, stepFrame, togglePlay, undo])
 
   if (!hydrated) {
     return (
@@ -160,8 +188,6 @@ export default function App() {
       </div>
     )
   }
-
-  const phone = layoutMode === 'phone'
 
   return (
     <div className="app-shell" data-testid="app-shell" data-layout={layoutMode}>
@@ -186,6 +212,11 @@ export default function App() {
             className={`mobile-sheet ${mobileSheet === 'media' ? 'open' : ''}`}
             hidden={mobileSheet !== 'media'}
             data-testid="media-sheet"
+            id="mobile-media-sheet"
+            ref={mediaSheetRef}
+            role="dialog"
+            aria-label="Media"
+            tabIndex={-1}
           >
             <MediaBin onSampleLoaded={() => setMobileSheet(null)} />
           </div>
@@ -193,6 +224,11 @@ export default function App() {
             className={`mobile-sheet ${mobileSheet === 'inspector' ? 'open' : ''}`}
             hidden={mobileSheet !== 'inspector'}
             data-testid="inspector-sheet"
+            id="mobile-inspector-sheet"
+            ref={inspectorSheetRef}
+            role="dialog"
+            aria-label="Properties"
+            tabIndex={-1}
           >
             <Inspector />
           </div>
@@ -201,6 +237,9 @@ export default function App() {
               type="button"
               className={`btn ${mobileSheet === 'media' ? 'btn-primary' : ''}`}
               data-testid="open-media-sheet"
+              ref={mediaButtonRef}
+              aria-controls="mobile-media-sheet"
+              aria-haspopup="dialog"
               aria-pressed={mobileSheet === 'media'}
               onClick={() => setMobileSheet((sheet) => (sheet === 'media' ? null : 'media'))}
             >
@@ -210,6 +249,9 @@ export default function App() {
               type="button"
               className={`btn ${mobileSheet === 'inspector' ? 'btn-primary' : ''}`}
               data-testid="open-inspector-sheet"
+              ref={inspectorButtonRef}
+              aria-controls="mobile-inspector-sheet"
+              aria-haspopup="dialog"
               aria-pressed={mobileSheet === 'inspector'}
               onClick={() => setMobileSheet((sheet) => (sheet === 'inspector' ? null : 'inspector'))}
             >
