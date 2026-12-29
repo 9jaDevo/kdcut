@@ -108,7 +108,7 @@ export function MediaBin({ onSampleLoaded, onClose, searchRef }: MediaBinProps =
             value={view.query}
             onChange={(event) => change({ query: event.target.value })}
             onKeyDown={(event) => {
-              const action = mediaSearchEscapeAction(event.key, view.query)
+              const action = mediaSearchEscapeAction(event.key, view.query, Boolean(onClose))
               if (action === 'none') return
               event.preventDefault()
               event.stopPropagation()
@@ -116,6 +116,8 @@ export function MediaBin({ onSampleLoaded, onClose, searchRef }: MediaBinProps =
                 change({ query: '' })
                 return
               }
+              // (the sheet closes first: the focus must not land behind it)
+              if (action === 'close') onClose?.()
               ;(document.querySelector('[data-testid="timeline-scroll"]') as HTMLElement | null)?.focus()
             }}
           />
