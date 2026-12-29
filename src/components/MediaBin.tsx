@@ -95,8 +95,11 @@ export function MediaBin({ onSampleLoaded, onClose, searchRef }: MediaBinProps =
       </div>
       {assets.length > 0 ? (
         <div className="media-find">
+          <label className="sr-only" htmlFor="media-search">Search media</label>
           <input
             ref={searchRef}
+            id="media-search"
+            name="media-search"
             type="search"
             className="input"
             aria-label="Search media"
@@ -115,9 +118,11 @@ export function MediaBin({ onSampleLoaded, onClose, searchRef }: MediaBinProps =
               ;(document.querySelector('[data-testid="timeline-scroll"]') as HTMLElement | null)?.focus()
             }}
           />
-          <label className="media-sort">
+          <label className="media-sort" htmlFor="media-sort">
             <span className="sr-only">Sort media</span>
             <select
+              id="media-sort"
+              name="media-sort"
               className="input"
               aria-label="Sort media"
               value={view.sort}
