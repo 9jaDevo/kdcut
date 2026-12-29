@@ -292,6 +292,8 @@ export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
           <Icon name="minus" />
         </button>
         <Range
+          id="timeline-zoom"
+          name="timeline-zoom"
           className="zoom-range"
           min={minimumZoom}
           max={240}
@@ -333,7 +335,7 @@ export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
           <Icon name="help" />
         </button>
       </div>
-      <div className="timeline-scroll" ref={scrollRef}>
+      <div className="timeline-scroll" ref={scrollRef} tabIndex={-1} data-testid="timeline-scroll">
         <div
           className="timeline-inner"
           ref={innerRef}
