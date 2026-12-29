@@ -358,6 +358,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .media-find {
+  container-type: inline-size;
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -381,9 +382,28 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .media-kinds {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  flex-basis: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
+}
+
+.media-kinds .btn {
+  padding-inline: 4px;
+}
+
+/* Keep the chips evenly arranged in the narrower desktop panel, too. */
+@container (max-width: 220px) {
+  .media-kinds {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* In a wide sheet, keep the search, sort and chips on the same row. */
+@container (min-width: 600px) {
+  .media-kinds {
+    flex: 1 1 240px;
+  }
 }
 
 .media-kinds .btn[aria-pressed='true'] {
@@ -465,6 +485,11 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .asset-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: 13px;
 }
 
@@ -1325,6 +1350,11 @@ input[type="range"]::-moz-range-thumb {
 
 .mobile-sheet.open {
   display: flex;
+}
+
+/* Filtering should not move the Media controls under the user’s finger. */
+#mobile-media-sheet {
+  height: min(62dvh, 520px);
 }
 
 .mobile-sheet .panel {

@@ -26,3 +26,16 @@ test('touch editing enlarges clip handles and keeps the page from scrolling side
   assert.match(css, /\.clip-handle\s*{[^}]*z-index:\s*3/)
   assert.match(css, /overflow-x:\s*hidden/)
 })
+
+test('media filters use equal columns and wrap into two balanced rows on narrow panels', () => {
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
+  assert.match(css, /\.media-find\s*{[^}]*container-type:\s*inline-size/)
+  assert.match(css, /\.media-kinds\s*{[^}]*grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/)
+  assert.match(css, /@container\s*\(max-width:\s*220px\)\s*{\s*\.media-kinds\s*{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/)
+})
+
+test('the mobile media sheet keeps a fixed height while its asset list can scroll', () => {
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
+  assert.match(css, /#mobile-media-sheet\s*{[^}]*height:\s*min\(62dvh, 520px\)/)
+  assert.match(css, /\.asset-list\s*{[^}]*overflow:\s*auto/)
+})
