@@ -7,6 +7,7 @@ import { useProjectStore } from '../store/projectStore'
 import type { MediaAsset } from '../types'
 import { Icon } from './Icon'
 import { ImportButton } from './ImportButton'
+import { MediaName } from './MediaName'
 
 interface MediaBinProps {
   onSampleLoaded?: () => void
@@ -173,7 +174,7 @@ export function MediaBin({ onSampleLoaded, onClose, searchRef }: MediaBinProps =
             <div className="asset-card" key={asset.id}>
               <AssetThumb asset={asset} />
               <div className="asset-info">
-                <div className="asset-name" title={asset.name}>{asset.name}</div>
+                <MediaName name={asset.name} />
                 <div className="asset-meta">
                   {KIND_NAMES[asset.kind]}
                   {asset.kind === 'image' ? '' : `, ${formatDuration(asset.duration)}`}
