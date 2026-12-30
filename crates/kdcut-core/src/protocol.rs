@@ -153,6 +153,18 @@ fn patch_from_value(value: &Value) -> ClipPatch {
     if let Some(v) = value.get("reversed").and_then(Value::as_bool) {
         patch.reversed = Some(v);
     }
+    if let Some(v) = value.get("speed").and_then(Value::as_f64) {
+        patch.speed = Some(v);
+    }
+    if let Some(v) = value.get("preservePitch").and_then(Value::as_bool) {
+        patch.preserve_pitch = Some(v);
+    }
+    if let Some(eq) = value.get("eq") {
+        patch.eq = Some(eq.clone());
+    }
+    if let Some(compressor) = value.get("compressor") {
+        patch.compressor = Some(compressor.clone());
+    }
     if let Some(v) = value.get("muteEmbeddedAudio").and_then(Value::as_bool) {
         patch.mute_embedded_audio = Some(v);
     }
@@ -576,7 +588,14 @@ fn apply_command(
                     .get("clip")
                     .ok_or_else(|| "Missing clip".to_string())?,
             )?;
-            let next = insert_clip(state, clip).map_err(|err| err.message)?;
+            let ids: Vec<String> = serde_json::from_value(
+                payload
+                    .get("newClipIds")
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+            )
+            .unwrap_or_default();
+            let next = insert_clip(state, clip, &ids).map_err(|err| err.message)?;
             Ok((next, inverse, Some("Inserted clip".into())))
         }
         "OverwriteClip" => {

@@ -251,6 +251,7 @@ interface EditorState {
   toggleTrackSolo: (id: string, exclusive?: boolean) => void
   toggleTrackLock: (id: string) => void
   toggleTrackHide: (id: string) => void
+  setTrackEffects: (id: string, patch: Pick<Track, 'eq' | 'compressor'>) => void
   addTrack: (kind: Track['kind']) => void
   removeTrack: (id: string) => void
   reorderTracks: (trackIds: string[]) => void
@@ -941,6 +942,19 @@ export const useProjectStore = create<EditorState>((set, get) => ({
     get().persist()
   },
 
+  setTrackEffects: (id, patch) => {
+    const updated = applyEngineCommand(engineState(get()), {
+      v: 1, type: 'UpdateTrack', trackId: id, patch,
+    })
+    if (!updated.ok) return
+    set((state) => ({
+      tracks: updated.timeline.tracks,
+      past: appendHistory(state.past, editorSnapshot(state, 'Track effects')),
+      future: [],
+    }))
+    get().persist()
+  },
+
   toggleTrackHide: (id) => {
     const track = get().tracks.find((item) => item.id === id)
     if (!track) return
@@ -1276,7 +1290,9 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       volume: 1,
       opacity: 1,
     }
-    const added = applyEngineCommand(engineState(get()), { v: 1, type: 'InsertClip', clip })
+    const added = applyEngineCommand(engineState(get()), {
+      v: 1, type: 'InsertClip', clip, newClipIds: [createId('clip')],
+    })
     if (!added.ok) {
       set({ statusMessage: added.error })
       return
@@ -1317,7 +1333,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       opacity: 1,
     }
     const command = mode === 'insert'
-      ? { v: 1 as const, type: 'InsertClip' as const, clip }
+      ? { v: 1 as const, type: 'InsertClip' as const, clip, newClipIds: [createId('clip')] }
       : mode === 'overwrite'
         ? { v: 1 as const, type: 'OverwriteClip' as const, clip, newClipIds: [createId('clip'), createId('clip')] }
         : { v: 1 as const, type: 'AppendClip' as const, clip }

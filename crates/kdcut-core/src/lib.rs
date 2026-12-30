@@ -83,6 +83,10 @@ mod tests {
             crop: None,
             fit: None,
             reversed: None,
+            speed: None,
+            preserve_pitch: None,
+            eq: None,
+            compressor: None,
             mute_embedded_audio: None,
             link_group_id: None,
         }

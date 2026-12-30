@@ -4,6 +4,7 @@ import { CLIP_LABELS } from '../lib/labels'
 import { formatDuration } from '../lib/time'
 import { selectInspectorClip, useProjectStore } from '../store/projectStore'
 
+import { EFFECT_PRESETS, clampEq, DEFAULT_COMPRESSOR } from '../lib/audioEffects'
 import { PROJECT_FRAME_RATES, type ClipKind } from '../types'
 import { Icon, type IconName } from './Icon'
 import { MediaInfo } from './MediaInfo'
@@ -107,6 +108,37 @@ function ProjectSummary() {
         <dd>{frameRate} fps</dd>
       </dl>
     </>
+  )
+}
+
+function TrackEffects() {
+  const tracks = useProjectStore((state) => state.tracks)
+  const selectedTrackId = useProjectStore((state) => state.selectedTrackId)
+  const setTrackEffects = useProjectStore((state) => state.setTrackEffects)
+  const track = tracks.find((item) => item.id === selectedTrackId) ?? tracks.find((item) => item.kind !== 'text')
+  if (!track || track.kind === 'text') return null
+  return (
+    <section className="group">
+      <h3>{track.name} effects</h3>
+      <label className="field" htmlFor="track-eq-preset">
+        Track preset
+        <select
+          id="track-eq-preset"
+          name="track-eq-preset"
+          data-testid="track-eq-preset"
+          defaultValue=""
+          onChange={(event) => {
+            const preset = EFFECT_PRESETS[event.target.value as keyof typeof EFFECT_PRESETS]
+            if (!preset) return
+            setTrackEffects(track.id, { eq: { ...preset.eq }, compressor: { ...preset.compressor } })
+          }}
+        >
+          <option value="">Custom</option>
+          <option value="voice">Voice clarity</option>
+          <option value="podcast">Podcast</option>
+        </select>
+      </label>
+    </section>
   )
 }
 
@@ -227,6 +259,7 @@ export function Inspector({ onClose, onShowUndoHistory }: { onClose?: () => void
         ) : !clip ? (
           <>
           <ProjectSummary />
+          <TrackEffects />
           </>
         ) : (
           <>
@@ -361,6 +394,47 @@ export function Inspector({ onClose, onShowUndoHistory }: { onClose?: () => void
               <section className="group">
                 <h3>Sound</h3>
                 <VolumeField value={clip.volume} onChange={(volume, session) => updateClip(clip.id, { volume }, session)} />
+                <label className="field" htmlFor="clip-eq-preset">
+                  EQ and compressor
+                  <select
+                    id="clip-eq-preset"
+                    name="clip-eq-preset"
+                    data-testid="clip-eq-preset"
+                    defaultValue=""
+                    onChange={(event) => {
+                      const preset = EFFECT_PRESETS[event.target.value as keyof typeof EFFECT_PRESETS]
+                      if (!preset) return
+                      updateClip(clip.id, { eq: { ...preset.eq }, compressor: { ...preset.compressor } })
+                    }}
+                  >
+                    <option value="">Custom</option>
+                    <option value="voice">Voice clarity</option>
+                    <option value="podcast">Podcast</option>
+                  </select>
+                </label>
+                <label className="field" htmlFor="clip-eq-low">
+                  Low EQ (dB)
+                  <input id="clip-eq-low" name="clip-eq-low" type="number" min={-12} max={12} step={0.5} value={clampEq(clip.eq).low} onChange={(event) => updateClip(clip.id, { eq: { ...clampEq(clip.eq), low: Number(event.target.value) } })} />
+                </label>
+                <label className="field" htmlFor="clip-eq-mid">
+                  Mid EQ (dB)
+                  <input id="clip-eq-mid" name="clip-eq-mid" type="number" min={-12} max={12} step={0.5} value={clampEq(clip.eq).mid} onChange={(event) => updateClip(clip.id, { eq: { ...clampEq(clip.eq), mid: Number(event.target.value) } })} />
+                </label>
+                <label className="field" htmlFor="clip-eq-high">
+                  High EQ (dB)
+                  <input id="clip-eq-high" name="clip-eq-high" type="number" min={-12} max={12} step={0.5} value={clampEq(clip.eq).high} onChange={(event) => updateClip(clip.id, { eq: { ...clampEq(clip.eq), high: Number(event.target.value) } })} />
+                </label>
+                <label className="field" htmlFor="clip-comp">
+                  <input
+                    id="clip-comp"
+                    name="clip-comp"
+                    type="checkbox"
+                    data-testid="clip-compressor"
+                    checked={Boolean(clip.compressor?.enabled)}
+                    onChange={(event) => updateClip(clip.id, { compressor: { ...(clip.compressor ?? DEFAULT_COMPRESSOR), enabled: event.target.checked } })}
+                  />
+                  Compressor
+                </label>
                 {asset?.channelCount === 1 ? (
                   <p className="hint">This source is mono, so channel mapping is not needed.</p>
                 ) : (
@@ -438,11 +512,43 @@ export function Inspector({ onClose, onShowUndoHistory }: { onClose?: () => void
                 <button type="button" className="btn" data-testid="reset-transform" onClick={() => updateClip(clip.id, { scale: 1, rotation: 0, x: 0.5, y: 0.5, crop: { x: 0, y: 0, w: 1, h: 1 }, fit: 'fit' })}>Reset crop and transform</button>
               </section>
             ) : null}
-            {clip.kind === 'video' ? (
+            {clip.kind === 'video' || clip.kind === 'audio' ? (
               <section className="group">
-                <button type="button" className="btn" data-testid="detach-audio" onClick={() => useProjectStore.getState().detachAudio(clip.id)}>Detach audio</button>
-                <button type="button" className="btn" data-testid="restore-audio" onClick={() => useProjectStore.getState().restoreAudio(clip.id)}>Restore audio</button>
-                <button type="button" className="btn" data-testid="reverse-clip" onClick={() => useProjectStore.getState().reverseSelected()}>{clip.reversed ? 'Play forward' : 'Reverse clip'}</button>
+                <h3>Speed</h3>
+                <label className="field" htmlFor="clip-speed">
+                  Clip speed
+                  <select
+                    id="clip-speed"
+                    name="clip-speed"
+                    data-testid="clip-speed"
+                    value={String(clip.speed ?? 1)}
+                    onChange={(event) => updateClip(clip.id, { speed: Number(event.target.value) })}
+                  >
+                    {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((speed) => (
+                      <option key={speed} value={speed}>{speed}×</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field" htmlFor="preserve-pitch">
+                  <input
+                    id="preserve-pitch"
+                    name="preserve-pitch"
+                    type="checkbox"
+                    data-testid="preserve-pitch"
+                    checked={clip.preservePitch !== false}
+                    onChange={(event) => updateClip(clip.id, { preservePitch: event.target.checked })}
+                  />
+                  Preserve pitch
+                </label>
+                {clip.kind === 'video' ? (
+                  <>
+                    <button type="button" className="btn" data-testid="detach-audio" onClick={() => useProjectStore.getState().detachAudio(clip.id)}>Detach audio</button>
+                    <button type="button" className="btn" data-testid="restore-audio" onClick={() => useProjectStore.getState().restoreAudio(clip.id)}>Restore audio</button>
+                    <button type="button" className="btn" data-testid="reverse-clip" onClick={() => useProjectStore.getState().reverseSelected()}>{clip.reversed ? 'Play forward' : 'Reverse clip'}</button>
+                  </>
+                ) : (
+                  <button type="button" className="btn" data-testid="reverse-clip" onClick={() => useProjectStore.getState().reverseSelected()}>{clip.reversed ? 'Play forward' : 'Reverse clip'}</button>
+                )}
               </section>
             ) : null}
             {clip.kind !== 'audio' ? (
