@@ -975,6 +975,7 @@ input[type="range"]::-moz-range-thumb {
 .clip {
   position: absolute;
   top: 6px;
+  left: var(--clip-start);
   display: flex;
   align-items: center;
   height: 44px;
@@ -1006,6 +1007,8 @@ input[type="range"]::-moz-range-thumb {
 
 .clip-label {
   position: relative;
+  /* Skip the hidden part of the clip so the label shrinks into the remaining space. */
+  margin-left: clamp(0px, var(--timeline-scroll-left, 0px) - var(--clip-start), 100%);
   z-index: 1;
   overflow: hidden;
   text-overflow: ellipsis;
