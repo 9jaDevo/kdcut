@@ -5,9 +5,12 @@ import { generateSampleVideoBlob } from '../lib/demo'
 import { importMediaBlob, importMediaFile } from '../lib/media'
 import {
   clearProjectSnapshot,
+  loadProjectHistory,
   loadProjectSnapshot,
   rehydrateAssets,
+  saveProjectHistory,
   saveProjectSnapshot,
+  type SavedHistoryEntry,
 } from '../lib/persist'
 import { nextEditPoint } from '../lib/editPoints'
 import { clamp, snapTime } from '../lib/time'
@@ -52,6 +55,7 @@ const VIDEO_TRACK_ID = 'track_video'
 const TEXT_TRACK_ID = 'track_text'
 const AUDIO_TRACK_ID = 'track_audio'
 const MAX_HISTORY = 50
+let activeClipEdit: { session: symbol; clipId: string } | null = null
 
 function cloneClips(clips: TimelineClip[]): TimelineClip[] {
   return clips.map((clip) => ({ ...clip }))
@@ -76,6 +80,7 @@ function restoreMarkers(state: EditorState, entry: MarkerEdit) {
 }
 
 function appendHistory(past: HistoryEntry[], snapshot: HistoryEntry): HistoryEntry[] {
+  activeClipEdit = null
   const next = [...past, snapshot]
   return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next
 }
@@ -92,6 +97,14 @@ function clipEnd(clip: TimelineClip): number {
 
 function timelineDuration(clips: TimelineClip[]): number {
   return clips.reduce((max, clip) => Math.max(max, clipEnd(clip)), 1)
+}
+
+function markerExtent(markers: TimelineMarker[]): number {
+  return markers.reduce((max, marker) => Math.max(max, marker.time), 0)
+}
+
+function seekLimit(clips: TimelineClip[], markers: TimelineMarker[]): number {
+  return Math.max(timelineDuration(clips), markerExtent(markers))
 }
 
 function nextStartOnTrack(clips: TimelineClip[], trackId: string): number {
@@ -126,6 +139,7 @@ interface EditorState {
   saveFailed: boolean
   statusMessage: string | null
   duration: () => number
+  seekLimit: () => number
   setPlayhead: (time: number) => void
   setPlaying: (playing: boolean) => void
   togglePlay: () => void
@@ -149,7 +163,7 @@ interface EditorState {
   importFiles: (files: FileList | File[]) => Promise<void>
   addAssetToTimeline: (assetId: string) => void
   addTextOverlay: () => void
-  updateClip: (id: string, patch: Partial<TimelineClip>) => void
+  updateClip: (id: string, patch: Partial<TimelineClip>, session?: symbol) => void
   moveClip: (id: string, start: number) => void
   moveClips: (updates: Array<{ id: string; start: number }>) => void
   trimClip: (id: string, edge: 'start' | 'end', time: number) => void
@@ -183,6 +197,23 @@ function snapshotFromState(state: EditorState): ProjectSnapshot {
     clips: state.clips,
     tracks: state.tracks,
     markers: state.markers,
+  }
+}
+
+function serializeHistoryEntry(entry: HistoryEntry): SavedHistoryEntry {
+  if (Array.isArray(entry)) return cloneClips(entry)
+  if ('markers' in entry) return { markers: entry.markers.map((marker) => ({ ...marker })) }
+  if ('fromId' in entry) {
+    return { clips: cloneClips(entry.clips), fromId: entry.fromId, toId: entry.toId }
+  }
+  return { width: entry.width, height: entry.height }
+}
+
+function historyFromState(state: EditorState) {
+  return {
+    version: 1 as const,
+    past: state.past.map(serializeHistoryEntry),
+    future: state.future.map(serializeHistoryEntry),
   }
 }
 
@@ -243,8 +274,10 @@ export const useProjectStore = create<EditorState>((set, get) => ({
 
   duration: () => timelineDuration(get().clips),
 
+  seekLimit: () => seekLimit(get().clips, get().markers),
+
   setPlayhead: (time) => {
-    const duration = get().duration()
+    const duration = get().seekLimit()
     const snapped = snapToMarkerTime(time, get().markers, get().pxPerSecond)
     set({ playhead: clamp(snapped, 0, duration) })
   },
@@ -283,12 +316,12 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   },
 
   stepFrame: (frames) => {
-    const { playhead, duration } = get()
+    const { playhead, seekLimit } = get()
     const frameDuration = 1 / 30
     set({
       playing: false,
       playbackRate: 1,
-      playhead: clamp(playhead + frames * frameDuration, 0, duration()),
+      playhead: clamp(playhead + frames * frameDuration, 0, seekLimit()),
     })
   },
 
@@ -363,8 +396,8 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   })),
 
   addMarker: (time) => {
-    const { playhead, markers, duration } = get()
-    const markerTime = clamp(snapTime(time ?? playhead), 0, duration())
+    const { playhead, markers } = get()
+    const markerTime = clamp(snapTime(time ?? playhead), 0, get().seekLimit())
     const marker: TimelineMarker = {
       id: createId('marker'),
       time: markerTime,
@@ -420,13 +453,13 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   },
 
   jumpToEditPoint: (direction) => {
-    const { clips, markers, playhead, duration } = get()
+    const { clips, markers, playhead, seekLimit } = get()
     const target = nextEditPoint(playhead, clips, markers, direction)
     if (target === null) return
     set({
       playing: false,
       playbackRate: 1,
-      playhead: clamp(target, 0, duration()),
+      playhead: clamp(target, 0, seekLimit()),
       selectedMarkerId: null,
       selectedClipId: null,
       selectedClipIds: [],
@@ -434,7 +467,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   },
 
   jumpToNextMarker: () => {
-    const { markers, playhead, duration } = get()
+    const { markers, playhead, seekLimit } = get()
     const next = [...markers]
       .sort((a, b) => a.time - b.time)
       .find((marker) => marker.time > playhead + 0.01)
@@ -442,7 +475,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
     set({
       playing: false,
       playbackRate: 1,
-      playhead: clamp(next.time, 0, duration()),
+      playhead: clamp(next.time, 0, seekLimit()),
       selectedMarkerId: next.id,
       selectedClipId: null,
       selectedClipIds: [],
@@ -551,8 +584,9 @@ export const useProjectStore = create<EditorState>((set, get) => ({
     get().persist()
   },
 
-  updateClip: (id, patch) => {
+  updateClip: (id, patch, session) => {
     set((state) => {
+      let fadeMessage: string | null = null
       const clips = state.clips.map((clip) => {
         if (clip.id !== id) return clip
         const asset = clip.assetId ? state.assets.find((item) => item.id === clip.assetId) : undefined
@@ -631,6 +665,26 @@ export const useProjectStore = create<EditorState>((set, get) => ({
             next.fadeIn = clamped.fadeIn
             next.fadeOut = clamped.fadeOut
           }
+          if (patch.fadeIn !== undefined || patch.fadeOut !== undefined) {
+            const appliedIn = next.fadeIn ?? 0
+            const appliedOut = next.fadeOut ?? 0
+            const requestedIn = patch.fadeIn
+            const requestedOut = patch.fadeOut
+            const inClamped = requestedIn !== undefined && (!Number.isFinite(requestedIn) || requestedIn !== appliedIn)
+            const outClamped = requestedOut !== undefined && (!Number.isFinite(requestedOut) || requestedOut !== appliedOut)
+            const otherFadeChanged =
+              (requestedIn !== undefined && requestedOut === undefined && (clip.fadeOut ?? 0) !== appliedOut) ||
+              (requestedOut !== undefined && requestedIn === undefined && (clip.fadeIn ?? 0) !== appliedIn)
+            if (inClamped || outClamped || otherFadeChanged) {
+              if (otherFadeChanged || (inClamped && outClamped) || (requestedIn !== undefined && requestedOut !== undefined)) {
+                fadeMessage = `Fades limited to ${appliedIn.toFixed(2)} s in and ${appliedOut.toFixed(2)} s out`
+              } else if (requestedIn !== undefined) {
+                fadeMessage = `Fade in limited to ${appliedIn.toFixed(2)} s`
+              } else {
+                fadeMessage = `Fade out limited to ${appliedOut.toFixed(2)} s`
+              }
+            }
+          }
         } else if (!supportsVisualFade(clip.kind)) {
           next.fadeIn = clip.fadeIn
           next.fadeOut = clip.fadeOut
@@ -643,12 +697,20 @@ export const useProjectStore = create<EditorState>((set, get) => ({
         })
         return changed ? next : clip
       })
-      if (clips.every((clip, index) => clip === state.clips[index])) return state
-      return {
-        ...applyClipEdit(state, clips),
-        past: appendHistory(state.past, cloneClips(state.clips)),
-        future: [],
+      if (clips.every((clip, index) => clip === state.clips[index])) {
+        return fadeMessage ? { statusMessage: fadeMessage } : state
       }
+      const grouped = Boolean(
+        session && activeClipEdit?.session === session && activeClipEdit.clipId === id,
+      )
+      const next = {
+        ...applyClipEdit(state, clips),
+        past: grouped ? state.past : appendHistory(state.past, cloneClips(state.clips)),
+        future: grouped ? state.future : [],
+        ...(fadeMessage ? { statusMessage: fadeMessage } : {}),
+      }
+      activeClipEdit = session ? { session, clipId: id } : null
+      return next
     })
     get().persist()
   },
@@ -908,6 +970,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
+    activeClipEdit = null
     const { past, clips, selectedClipId } = get()
     if (past.length === 0) return
     const previous = past[past.length - 1]
@@ -956,6 +1019,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
+    activeClipEdit = null
     const { future, clips, selectedClipId } = get()
     if (future.length === 0) return
     const [next, ...rest] = future
@@ -1143,6 +1207,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       return
     }
     const assets = await rehydrateAssets(snapshot.assets)
+    const history = loadProjectHistory(assets.map((asset) => asset.id))
     set({
       projectName: snapshot.projectName,
       width: snapshot.width,
@@ -1151,13 +1216,17 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       clips: snapshot.clips.filter((clip) => !clip.assetId || assets.some((asset) => asset.id === clip.assetId) || clip.kind === 'generated' || clip.kind === 'text'),
       markers: snapshot.markers ?? [],
       tracks: snapshot.tracks.length > 0 ? snapshot.tracks : DEFAULT_TRACKS,
+      past: history?.past ?? [],
+      future: history?.future ?? [],
       hydrated: true,
       statusMessage: assets.length > 0 || snapshot.clips.length > 0 ? 'Restored local project' : null,
     })
   },
 
   persist: () => {
-    set({ saveFailed: !saveProjectSnapshot(snapshotFromState(get())) })
+    const saved = saveProjectSnapshot(snapshotFromState(get()))
+    if (saved) saveProjectHistory(historyFromState(get()))
+    set({ saveFailed: !saved })
   },
 
   setPxPerSecond: (value, minimum = 20) => set({ pxPerSecond: clamp(value, minimum, 240) }),

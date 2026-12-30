@@ -646,3 +646,46 @@ it('keeps the Inspector inside the range after Ctrl-clicks and stale primary IDs
   expect(read().selectedClipId).toBeNull()
   expect(selectInspectorClip(read())).toBeUndefined()
 })
+
+it('keeps markers reachable after the timeline gets shorter', () => {
+  seedStore([sampleVideoAsset], [{ ...sampleVideoClip, duration: 5, trimOut: 5 }])
+  const read = useProjectStore.getState
+  read().setPlayhead(5)
+  read().addMarker(5)
+  const marker = read().markers[0]
+  expect(marker.time).toBe(5)
+  read().trimClip(sampleVideoClip.id, 'end', 3)
+  expect(read().duration()).toBe(3)
+  expect(read().markers[0].time).toBe(5)
+  expect(read().seekLimit()).toBe(5)
+  read().setPlayhead(0)
+  read().jumpToNextMarker()
+  expect(read().playhead).toBe(5)
+  expect(read().selectedMarkerId).toBe(marker.id)
+  read().jumpToEditPoint(1)
+  expect(read().playhead).toBe(5)
+})
+
+it('groups consecutive Inspector edits of the same field into one undo step', () => {
+  seedStore([sampleVideoAsset], [sampleVideoClip])
+  const read = useProjectStore.getState
+  const session = Symbol()
+  read().updateClip(sampleVideoClip.id, { start: 0.1 }, session)
+  read().updateClip(sampleVideoClip.id, { start: 0.4 }, session)
+  read().updateClip(sampleVideoClip.id, { start: 1.2 }, session)
+  expect(read().past).toHaveLength(1)
+  expect(read().clips[0].start).toBe(1.2)
+  read().undo()
+  expect(read().clips[0].start).toBe(0)
+
+  const fadeSession = Symbol()
+  read().updateClip(sampleVideoClip.id, { fadeIn: 0.2 }, fadeSession)
+  read().updateClip(sampleVideoClip.id, { fadeIn: 0.8 }, fadeSession)
+  expect(read().past).toHaveLength(1)
+  read().addTextOverlay()
+  expect(read().past.length).toBeGreaterThan(1)
+  read().undo()
+  expect(read().clips).toHaveLength(1)
+  read().undo()
+  expect(read().clips[0].fadeIn ?? 0).toBe(0)
+})
