@@ -1,6 +1,7 @@
 import { clipIsAudible, connectChannelMode, createLimiter, type ChannelMode } from '../lib/audioMix'
 import { drawDemoFrame } from '../lib/demo'
 import { effectiveOpacity } from '../lib/fade'
+import { clipCrop, clipFit, clipRotation, clipScale, fittedRect, sourceTimeForClip } from '../lib/transform'
 import type { MediaAsset, TimelineClip, Track } from '../types'
 
 interface ClipAudioGraph {
@@ -10,19 +11,31 @@ interface ClipAudioGraph {
   mapped: AudioNode
 }
 
-function containRect(
+function drawTransformed(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
   srcW: number,
   srcH: number,
-  dstW: number,
-  dstH: number,
-): { x: number; y: number; w: number; h: number } {
-  if (srcW <= 0 || srcH <= 0) {
-    return { x: 0, y: 0, w: dstW, h: dstH }
-  }
-  const scale = Math.min(dstW / srcW, dstH / srcH)
-  const w = srcW * scale
-  const h = srcH * scale
-  return { x: (dstW - w) / 2, y: (dstH - h) / 2, w, h }
+  clip: TimelineClip,
+  width: number,
+  height: number,
+): void {
+  const crop = clipCrop(clip)
+  const sx = crop.x * srcW
+  const sy = crop.y * srcH
+  const sw = crop.w * srcW
+  const sh = crop.h * srcH
+  const rect = fittedRect(sw, sh, width, height, clipFit(clip))
+  const scale = clipScale(clip)
+  const rotation = (clipRotation(clip) * Math.PI) / 180
+  const cx = (clip.x ?? 0.5) * width
+  const cy = (clip.y ?? 0.5) * height
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(rotation)
+  ctx.scale(scale, scale)
+  ctx.drawImage(source, sx, sy, sw, sh, rect.x - width / 2, rect.y - height / 2, rect.w, rect.h)
+  ctx.restore()
 }
 
 function disposeMediaElement(el: HTMLMediaElement): void {
@@ -35,6 +48,8 @@ export class MediaRuntime {
   private videos = new Map<string, HTMLVideoElement>()
   private audios = new Map<string, HTMLAudioElement>()
   private images = new Map<string, HTMLImageElement>()
+  /** Last decoded frame per video clip, drawn while a seek is in flight (reversed clips seek every frame). */
+  private lastFrames = new Map<string, HTMLCanvasElement>()
   private audioCtx: AudioContext | null = null
   private graphs = new Map<string, ClipAudioGraph>()
   private master: GainNode | null = null
@@ -179,7 +194,7 @@ export class MediaRuntime {
 
       this.ensureClipMedia(clip, asset)
 
-      const localTime = clip.trimIn + (playhead - clip.start)
+      const localTime = sourceTimeForClip(clip, playhead)
       const active = playhead >= clip.start && playhead < clip.start + clip.duration
       const audible = tracks.length === 0 || clipIsAudible(clip, tracks)
       const volume = muted || !audible ? 0 : masterVolume * clip.volume
@@ -192,7 +207,7 @@ export class MediaRuntime {
         else video.volume = Math.max(0, Math.min(1, volume))
         if (active) {
           activeMedia.add(`v:${clip.id}`)
-          const reverse = playing && playbackRate < 0
+          const reverse = (playing && playbackRate < 0) || Boolean(clip.reversed)
           const targetRate = playbackRate > 0 ? playbackRate : 1
           if (video.playbackRate !== targetRate) video.playbackRate = targetRate
           const threshold = playing && !reverse ? 0.18 * Math.max(1, playbackRate) : 0.001
@@ -206,7 +221,7 @@ export class MediaRuntime {
               // Ignore seek errors while metadata is loading.
             }
           }
-          const shouldPlay = playing && !reverse
+          const shouldPlay = playing && !reverse && playbackRate > 0
           if (shouldPlay && video.paused) {
             void video.play().catch(() => undefined)
           }
@@ -222,7 +237,7 @@ export class MediaRuntime {
         else audio.volume = Math.max(0, Math.min(1, volume))
         if (active) {
           activeMedia.add(`a:${clip.id}`)
-          const reverse = playing && playbackRate < 0
+          const reverse = (playing && playbackRate < 0) || Boolean(clip.reversed)
           const targetRate = playbackRate > 0 ? playbackRate : 1
           if (audio.playbackRate !== targetRate) audio.playbackRate = targetRate
           const threshold = playing && !reverse ? 0.18 * Math.max(1, playbackRate) : 0.001
@@ -236,7 +251,7 @@ export class MediaRuntime {
               // Ignore seek errors while metadata is loading.
             }
           }
-          const shouldPlay = playing && !reverse
+          const shouldPlay = playing && !reverse && playbackRate > 0
           if (shouldPlay && audio.paused) {
             void audio.play().catch(() => undefined)
           }
@@ -260,14 +275,17 @@ export class MediaRuntime {
     playhead: number,
     width: number,
     height: number,
+    tracks: Track[] = [],
   ): void {
     ctx.fillStyle = '#05060a'
     ctx.fillRect(0, 0, width, height)
 
     const assetMap = new Map(assets.map((asset) => [asset.id, asset]))
+    const hidden = new Set(tracks.filter((track) => track.hidden).map((track) => track.id))
+    const order = new Map(tracks.map((track, index) => [track.id, index]))
     const visualClips = clips
-      .filter((clip) => clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'generated')
-      .sort((a, b) => a.start - b.start)
+      .filter((clip) => (clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'generated') && !hidden.has(clip.trackId))
+      .sort((a, b) => (order.get(a.trackId) ?? 0) - (order.get(b.trackId) ?? 0) || a.start - b.start)
 
     for (const clip of visualClips) {
       if (playhead < clip.start || playhead >= clip.start + clip.duration) continue
@@ -275,7 +293,7 @@ export class MediaRuntime {
       ctx.globalAlpha = effectiveOpacity(clip, playhead)
 
       if (clip.kind === 'generated') {
-        drawDemoFrame(ctx, clip.trimIn + (playhead - clip.start), width, height)
+        drawDemoFrame(ctx, sourceTimeForClip(clip, playhead), width, height)
         ctx.restore()
         continue
       }
@@ -288,27 +306,33 @@ export class MediaRuntime {
 
       if (clip.kind === 'video') {
         const video = this.videos.get(clip.id)
-        if (video && video.readyState >= 2 && video.videoWidth > 0) {
-          const rect = containRect(video.videoWidth, video.videoHeight, width, height)
-          ctx.drawImage(video, rect.x, rect.y, rect.w, rect.h)
+        if (video && video.readyState >= 2 && video.videoWidth > 0 && !video.seeking) {
+          drawTransformed(ctx, video, video.videoWidth, video.videoHeight, clip, width, height)
+          this.rememberFrame(clip.id, video)
         } else {
-          ctx.fillStyle = '#111827'
-          ctx.fillRect(0, 0, width, height)
+          const cached = this.lastFrames.get(clip.id)
+          if (cached && cached.width > 0 && cached.height > 0) {
+            drawTransformed(ctx, cached, cached.width, cached.height, clip, width, height)
+          } else if (video && video.readyState >= 2 && video.videoWidth > 0) {
+            drawTransformed(ctx, video, video.videoWidth, video.videoHeight, clip, width, height)
+          } else {
+            ctx.fillStyle = '#111827'
+            ctx.fillRect(0, 0, width, height)
+          }
         }
       }
 
       if (clip.kind === 'image') {
         const image = this.images.get(asset.id)
         if (image && image.complete) {
-          const rect = containRect(image.naturalWidth, image.naturalHeight, width, height)
-          ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h)
+          drawTransformed(ctx, image, image.naturalWidth, image.naturalHeight, clip, width, height)
         }
       }
 
       ctx.restore()
     }
 
-    const textClips = clips.filter((clip) => clip.kind === 'text')
+    const textClips = clips.filter((clip) => clip.kind === 'text' && !hidden.has(clip.trackId))
     for (const clip of textClips) {
       if (playhead < clip.start || playhead >= clip.start + clip.duration) continue
       const text = clip.text ?? 'Text'
@@ -369,7 +393,7 @@ export class MediaRuntime {
       if (clip.kind === 'video') {
         const video = this.videos.get(clip.id)
         if (!video || video.error) continue
-        const localTime = Math.max(0, clip.trimIn + (playhead - clip.start))
+        const localTime = Math.max(0, sourceTimeForClip(clip, playhead))
         pending.push(
           (async () => {
             if (video.readyState < 2 && !video.error) {
@@ -406,6 +430,26 @@ export class MediaRuntime {
     }
   }
 
+  private rememberFrame(clipId: string, video: HTMLVideoElement): void {
+    if (typeof document === 'undefined' || video.videoWidth <= 0 || video.videoHeight <= 0) return
+    let canvas = this.lastFrames.get(clipId)
+    if (!canvas) {
+      canvas = document.createElement('canvas')
+      this.lastFrames.set(clipId, canvas)
+    }
+    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+    }
+    const cacheCtx = canvas.getContext('2d')
+    if (!cacheCtx) return
+    try {
+      cacheCtx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    } catch {
+      // Keep the previous cached frame if the current frame cannot be copied.
+    }
+  }
+
   getMediaElements(): Array<HTMLMediaElement> {
     return [...this.videos.values(), ...this.audios.values()]
   }
@@ -424,6 +468,7 @@ export class MediaRuntime {
     this.videos.clear()
     this.audios.clear()
     this.images.clear()
+    this.lastFrames.clear()
     this.graphs.clear()
     this.streamDest = null
     this.master = null
