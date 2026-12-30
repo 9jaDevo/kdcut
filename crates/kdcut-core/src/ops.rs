@@ -167,6 +167,8 @@ pub struct ClipPatch {
     pub trim_in: Option<f64>,
     pub trim_out: Option<f64>,
     pub volume: Option<f64>,
+    /// `Some(None)` clears the channel mode back to stereo.
+    pub channels: Option<Option<String>>,
     pub opacity: Option<f64>,
     pub fade_in: Option<f64>,
     pub fade_out: Option<f64>,
@@ -206,9 +208,16 @@ fn apply_clip_patch(clip: &mut TimelineClip, patch: &ClipPatch, source: Option<f
     }
     if let Some(volume) = patch.volume {
         clip.volume = if volume.is_finite() {
-            clamp(volume, 0.0, 1.0)
+            clamp(volume, 0.0, MAX_CLIP_VOLUME)
         } else {
             original.volume
+        };
+    }
+    if let Some(channels) = &patch.channels {
+        clip.channels = match channels {
+            Some(mode) if is_channel_mode(mode) && mode != "stereo" => Some(mode.clone()),
+            Some(_) => None,
+            None => original.channels.clone(),
         };
     }
     if let Some(opacity) = patch.opacity {
@@ -424,4 +433,11 @@ fn clamp_playhead_to_duration(state: &mut TimelineState) {
     if state.playhead >= end {
         state.playhead = end;
     }
+}
+
+/// Clip volume can be boosted up to 400% (#301).
+pub const MAX_CLIP_VOLUME: f64 = 4.0;
+
+fn is_channel_mode(mode: &str) -> bool {
+    matches!(mode, "stereo" | "mono" | "left" | "right" | "swap")
 }

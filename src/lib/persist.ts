@@ -1,7 +1,7 @@
 import { PROJECT_HEIGHT, PROJECT_WIDTH } from '../types'
 import { clampFades, supportsVisualFade } from './fade'
 import { loadMediaBlob } from './idb'
-import type { MediaAsset, ProjectSnapshot, TimelineClip, TimelineMarker } from '../types'
+import type { MediaAsset, ProjectSnapshot, TimelineClip, TimelineMarker, Track } from '../types'
 
 const STORAGE_KEY = 'kdcut.project.v1'
 const HISTORY_KEY = 'kdcut.project.history.v1'
@@ -12,6 +12,7 @@ export type SavedHistoryEntry =
   | { width: number; height: number }
   | { markers: TimelineMarker[] }
   | { clips: TimelineClip[]; fromId: string; toId: string }
+  | { tracks: Track[] }
 
 export interface SavedProjectHistory {
   version: 1
@@ -50,9 +51,25 @@ export function loadProjectSnapshot(): ProjectSnapshot | null {
       parsed.height = PROJECT_HEIGHT
     }
     if (typeof parsed.projectName !== 'string') parsed.projectName = 'Untitled project'
+    if (parsed.pxPerSecond !== undefined) {
+      const zoom = typeof parsed.pxPerSecond === 'string' ? Number(parsed.pxPerSecond) : parsed.pxPerSecond
+      parsed.pxPerSecond = Number.isFinite(zoom) && zoom > 0 ? zoom : undefined
+    }
+    if (parsed.zoomMode !== 'fit' && parsed.zoomMode !== 'manual') delete parsed.zoomMode
+    if (parsed.timelineScrollLeft !== undefined) {
+      const left = typeof parsed.timelineScrollLeft === 'string'
+        ? Number(parsed.timelineScrollLeft)
+        : parsed.timelineScrollLeft
+      parsed.timelineScrollLeft = Number.isFinite(left) && left >= 0 ? left : undefined
+    }
     for (const clip of parsed.clips) {
       const start = typeof clip.start === 'string' ? Number(clip.start) : clip.start
       clip.start = Number.isFinite(start) && start >= 0 ? start : 0
+      const volume = typeof clip.volume === 'string' ? Number(clip.volume) : clip.volume
+      clip.volume = Number.isFinite(volume) ? Math.min(4, Math.max(0, volume)) : 1
+      if (clip.channels !== 'mono' && clip.channels !== 'left' && clip.channels !== 'right' && clip.channels !== 'swap') {
+        delete clip.channels
+      }
       if (supportsVisualFade(clip.kind) && (clip.fadeIn !== undefined || clip.fadeOut !== undefined)) {
         const rawIn = typeof clip.fadeIn === 'string' ? Number(clip.fadeIn) : clip.fadeIn
         const rawOut = typeof clip.fadeOut === 'string' ? Number(clip.fadeOut) : clip.fadeOut
@@ -152,6 +169,21 @@ function sanitizeHistoryEntry(value: unknown, assetIds: Set<string>): SavedHisto
       return { clips, fromId: '', toId: '' }
     }
     return { clips, fromId: value.fromId, toId: value.toId }
+  }
+  if (Array.isArray(value.tracks) && value.clips === undefined && value.markers === undefined) {
+    const tracks: Track[] = []
+    for (const item of value.tracks) {
+      if (!isRecord(item) || typeof item.id !== 'string' || typeof item.name !== 'string') return null
+      if (item.kind !== 'video' && item.kind !== 'text' && item.kind !== 'audio') return null
+      tracks.push({
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        muted: item.muted === true,
+        solo: item.solo === true,
+      })
+    }
+    return { tracks }
   }
   if (typeof value.width === 'number' && typeof value.height === 'number') {
     if (!Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height)) return null

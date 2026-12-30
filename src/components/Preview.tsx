@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { mediaRuntime } from '../engine/runtime'
+import { advancePlayhead, PREVIEW_RATES } from '../lib/playback'
 import { formatTimecode } from '../lib/time'
 import { useFileDrop } from '../lib/useFileDrop'
 import { useProjectStore } from '../store/projectStore'
@@ -62,14 +63,19 @@ export function Preview() {
   const height = useProjectStore((state) => state.height)
   const clips = useProjectStore((state) => state.clips)
   const assets = useProjectStore((state) => state.assets)
+  const tracks = useProjectStore((state) => state.tracks)
   const playing = useProjectStore((state) => state.playing)
   const playbackRate = useProjectStore((state) => state.playbackRate)
+  const loopPlayback = useProjectStore((state) => state.loopPlayback)
+  const previewRate = useProjectStore((state) => state.previewRate)
   const playhead = useProjectStore((state) => state.playhead)
   const volume = useProjectStore((state) => state.volume)
   const muted = useProjectStore((state) => state.muted)
   const duration = useProjectStore((state) => state.duration)
   const seekLimit = useProjectStore((state) => state.seekLimit)
   const togglePlay = useProjectStore((state) => state.togglePlay)
+  const toggleLoop = useProjectStore((state) => state.toggleLoop)
+  const setPreviewRate = useProjectStore((state) => state.setPreviewRate)
   const setPlayhead = useProjectStore((state) => state.setPlayhead)
   const setPlaying = useProjectStore((state) => state.setPlaying)
   const setVolume = useProjectStore((state) => state.setVolume)
@@ -84,7 +90,7 @@ export function Preview() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    mediaRuntime.sync(clips, assets, playhead, false, volume, muted)
+    mediaRuntime.sync(clips, assets, playhead, false, volume, muted, 1, tracks)
     mediaRuntime.draw(ctx, clips, assets, playhead, width, height)
 
     const redraw = () => {
@@ -119,7 +125,7 @@ export function Preview() {
         image.removeEventListener('load', redraw)
       }
     }
-  }, [playing, clips, assets, playhead, volume, muted, width, height])
+  }, [playing, clips, assets, playhead, volume, muted, width, height, tracks])
 
   useEffect(() => {
     if (!playing) return
@@ -137,18 +143,22 @@ export function Preview() {
 
       const current = useProjectStore.getState()
       if (current.playing) {
-        const next = current.playhead + dt * current.playbackRate
         const total = Math.max(
           current.clips.reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0),
           1,
         )
-        if (current.playbackRate > 0 && next >= total) {
-          useProjectStore.setState({ playhead: total, playing: false, playbackRate: 1 })
-        } else if (current.playbackRate < 0 && next <= 0) {
-          useProjectStore.setState({ playhead: 0, playing: false, playbackRate: 1 })
-        } else {
-          useProjectStore.setState({ playhead: next })
-        }
+        const advanced = advancePlayhead({
+          playhead: current.playhead,
+          dt,
+          rate: current.playbackRate,
+          duration: total,
+          loop: current.loopPlayback,
+        })
+        useProjectStore.setState({
+          playhead: advanced.playhead,
+          playing: advanced.playing,
+          playbackRate: advanced.playing ? advanced.rate : 1,
+        })
       }
 
       const latest = useProjectStore.getState()
@@ -160,6 +170,7 @@ export function Preview() {
         latest.volume,
         latest.muted,
         latest.playbackRate,
+        latest.tracks,
       )
       mediaRuntime.draw(ctx, latest.clips, latest.assets, latest.playhead, latest.width, latest.height)
       if (latest.playing) {
@@ -211,7 +222,7 @@ export function Preview() {
             <span className="timecode-slash"> / </span>
             {formatTimecode(clipDuration)}
           </span>
-          {playing && playbackRate !== 1 ? (
+          {playing && playbackRate !== previewRate ? (
             <span className="speed-pill" data-testid="playback-rate">
               {playbackRate}×
             </span>
@@ -258,6 +269,32 @@ export function Preview() {
           >
             <Icon name="forward" />
           </button>
+          <button
+            type="button"
+            className="btn btn-quiet btn-icon"
+            data-testid="loop-toggle"
+            aria-label={loopPlayback ? 'Disable loop playback' : 'Enable loop playback'}
+            aria-pressed={loopPlayback}
+            title={loopPlayback ? 'Loop playback on' : 'Loop playback off'}
+            onClick={toggleLoop}
+          >
+            <Icon name="loop" />
+          </button>
+          <label className="preview-rate">
+            <span className="sr-only">Preview speed</span>
+            <select
+              id="preview-rate"
+              name="preview-rate"
+              data-testid="preview-rate"
+              aria-label="Preview speed"
+              value={previewRate}
+              onChange={(event) => setPreviewRate(Number(event.target.value))}
+            >
+              {PREVIEW_RATES.map((rate) => (
+                <option key={rate} value={rate}>{rate}×</option>
+              ))}
+            </select>
+          </label>
         </div>
         <div className="transport-volume">
           <button

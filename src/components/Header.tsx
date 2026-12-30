@@ -4,7 +4,7 @@ import { useProjectStore } from '../store/projectStore'
 import { ASPECT_PRESETS } from '../types'
 import { Icon } from './Icon'
 
-export function Header({ phone }: { phone: boolean }) {
+export function Header({ phone, onShowHistory }: { phone: boolean; onShowHistory?: () => void }) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const menuContainerRef = useRef<HTMLDivElement>(null)
   const exportButtonRef = useRef<HTMLButtonElement>(null)
@@ -17,6 +17,7 @@ export function Header({ phone }: { phone: boolean }) {
   const playhead = useProjectStore((state) => state.playhead)
   const volume = useProjectStore((state) => state.volume)
   const muted = useProjectStore((state) => state.muted)
+  const tracks = useProjectStore((state) => state.tracks)
   const duration = useProjectStore((state) => state.duration)
   const exportProgress = useProjectStore((state) => state.exportProgress)
   const busyLabel = useProjectStore((state) => state.busyLabel)
@@ -104,6 +105,7 @@ export function Header({ phone }: { phone: boolean }) {
         duration: duration(),
         volume,
         muted,
+        tracks,
         onProgress: setExportProgress,
       })
       downloadBlob(result.blob, result.filename)
@@ -135,6 +137,7 @@ export function Header({ phone }: { phone: boolean }) {
         height,
         volume,
         muted,
+        tracks,
         format,
       })
       downloadBlob(result.blob, result.filename)
@@ -180,6 +183,11 @@ export function Header({ phone }: { phone: boolean }) {
             </option>
           ))}
         </select>
+        {onShowHistory ? (
+          <button type="button" className="btn btn-quiet" data-testid="version-history" onClick={onShowHistory}>
+            History
+          </button>
+        ) : null}
         <div className="export-menu-wrapper" ref={menuContainerRef}>
           <button
             ref={exportButtonRef}
@@ -213,7 +221,7 @@ export function Header({ phone }: { phone: boolean }) {
               >
                 <span className="export-menu-title">Export video</span>
                 <span className="export-menu-hint">
-                  Full timeline as WebM or MP4
+                  Full timeline as WebM or MP4. Track mute and solo match preview.
                 </span>
               </button>
               <div className="export-menu-divider" role="separator" />

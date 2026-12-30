@@ -25,6 +25,7 @@ fn video(id: &str, start: f64, duration: f64) -> TimelineClip {
         trim_in: 0.0,
         trim_out: duration,
         volume: 1.0,
+        channels: None,
         opacity: 1.0,
         fade_in_range: None,
         fade_out_range: None,

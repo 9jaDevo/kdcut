@@ -1,6 +1,6 @@
-import { formatTick, rulerTicks } from '../lib/ruler'
+import { formatTick, rulerStepForZoom, rulerTicks } from '../lib/ruler'
 import { clampFades, supportsVisualFade } from '../lib/fade'
-import { pinchZoom, timelineWheelScrollDelta, trackLabelText, trackLabelWidth, zoomScrollLeft } from '../lib/layout'
+import { maxTimelineZoom, pinchZoom, sliderToZoom, timelineWheelScrollDelta, trackLabelText, trackLabelWidth, zoomScrollLeft, zoomToSlider } from '../lib/layout'
 import { clamp } from '../lib/time'
 import { useLayoutMode } from '../lib/useLayoutMode'
 import {
@@ -34,6 +34,10 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
   const playhead = useProjectStore((state) => state.playhead)
   const pxPerSecond = useProjectStore((state) => state.pxPerSecond)
   const setPxPerSecond = useProjectStore((state) => state.setPxPerSecond)
+  const zoomMode = useProjectStore((state) => state.zoomMode)
+  const setZoomMode = useProjectStore((state) => state.setZoomMode)
+  const timelineScrollLeft = useProjectStore((state) => state.timelineScrollLeft)
+  const setTimelineScrollLeft = useProjectStore((state) => state.setTimelineScrollLeft)
   const selectedClipId = useProjectStore((state) => state.selectedClipId)
   const selectedClipIds = useProjectStore((state) => state.selectedClipIds)
   const selectClip = useProjectStore((state) => state.selectClip)
@@ -49,6 +53,8 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
   const trimClip = useProjectStore((state) => state.trimClip)
   const setClipFade = useProjectStore((state) => state.setClipFade)
   const persist = useProjectStore((state) => state.persist)
+  const toggleTrackMute = useProjectStore((state) => state.toggleTrackMute)
+  const toggleTrackSolo = useProjectStore((state) => state.toggleTrackSolo)
   const splitSelected = useProjectStore((state) => state.splitSelected)
   const deleteSelected = useProjectStore((state) => state.deleteSelected)
   const addTextOverlay = useProjectStore((state) => state.addTextOverlay)
@@ -111,17 +117,16 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
 
   const minimumZoom = Math.min(20, 200 / totalDuration, pxPerSecond)
   const pendingScroll = useRef<number | null>(null)
-  const zoomMode = useRef<'initial' | 'fit' | 'manual'>('initial')
   const setManualZoom = useCallback((value: number, minimum: number) => {
-    zoomMode.current = 'manual'
+    setZoomMode('manual')
     setPxPerSecond(value, minimum)
-  }, [setPxPerSecond])
+  }, [setPxPerSecond, setZoomMode])
   const zoomBy = useCallback((steps: number, clientX?: number) => {
     const el = scrollRef.current
     if (!el) return
     const { pxPerSecond: zoom, playhead } = useProjectStore.getState()
-    const next = clamp(zoom * 1.25 ** steps, minimumZoom, 240)
-    zoomMode.current = 'manual'
+    const next = clamp(zoom * 1.25 ** steps, minimumZoom, maxTimelineZoom())
+    setZoomMode('manual')
     if (next === zoom) return
 
     // Sticky labels and empty space past the project have no time under the pointer.
@@ -133,7 +138,7 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
     }
     pendingScroll.current = zoomScrollLeft(anchor, zoom, next, el.scrollLeft, el.clientWidth - labelWidth)
     setPxPerSecond(next, minimumZoom)
-  }, [labelWidth, minimumZoom, setPxPerSecond, totalDuration])
+  }, [labelWidth, minimumZoom, setPxPerSecond, setZoomMode, totalDuration])
 
   useImperativeHandle(ref, () => ({ zoomAtPlayhead: zoomBy }), [zoomBy])
 
@@ -185,7 +190,7 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
     return () => el.removeEventListener('wheel', onWheel)
   }, [zoomBy])
 
-  const tickStep = pxPerSecond < 30 ? 5 * Math.ceil(20 / pxPerSecond) : pxPerSecond < 50 ? 2 : 1
+  const tickStep = rulerStepForZoom(pxPerSecond)
   const finishDrag = () => {
     const drag = dragRef.current
     dragRef.current = null
@@ -213,7 +218,7 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
   const laneWidth = Math.max(totalDuration * pxPerSecond + 240, lastTick * pxPerSecond + 40, 800)
 
   const fitToScreen = useCallback(() => {
-    zoomMode.current = 'fit'
+    setZoomMode('fit')
     const containerWidth = scrollRef.current?.clientWidth ?? 800
     const available = Math.max(200, containerWidth - labelWidth - 32)
     if (innerRef.current) innerRef.current.style.minWidth = ''
@@ -221,20 +226,30 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
     if (scrollRef.current) {
       scrollRef.current.scrollLeft = 0
     }
-  }, [labelWidth, minimumZoom, setPxPerSecond, totalDuration])
+  }, [labelWidth, minimumZoom, setPxPerSecond, setZoomMode, totalDuration])
 
   const hasClips = clips.length > 0
   useEffect(() => {
     // The initial phone layout fits automatically. Thereafter only an adaptive
     // fit (including the Fit button) tracks viewport changes; explicit zoom wins.
     const refit = () => {
-      if (!hasClips || zoomMode.current === 'manual') return
-      if (zoomMode.current === 'fit' || layoutMode === 'phone') fitToScreen()
+      if (!hasClips || zoomMode === 'manual') return
+      if (zoomMode === 'fit' || layoutMode === 'phone') fitToScreen()
     }
     refit()
     window.addEventListener('resize', refit)
     return () => window.removeEventListener('resize', refit)
-  }, [fitToScreen, hasClips, layoutMode])
+  }, [fitToScreen, hasClips, layoutMode, zoomMode])
+
+  const restoredScroll = useRef(false)
+  const scrollSaveTimer = useRef(0)
+  useLayoutEffect(() => {
+    if (restoredScroll.current) return
+    const el = scrollRef.current
+    if (!el) return
+    restoredScroll.current = true
+    if (timelineScrollLeft > 0) el.scrollLeft = timelineScrollLeft
+  }, [timelineScrollLeft])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -261,7 +276,7 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
       )
       const currentZoom = useProjectStore.getState().pxPerSecond
       const minZoom = Math.min(20, 200 / duration, currentZoom)
-      setManualZoom(pinchZoom(pinch.distance, touchDistance(event.touches), pinch.zoom, minZoom, 240), minZoom)
+      setManualZoom(pinchZoom(pinch.distance, touchDistance(event.touches), pinch.zoom, minZoom, maxTimelineZoom()), minZoom)
     }
 
     const onTouchEnd = (event: TouchEvent) => {
@@ -374,18 +389,18 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
           id="timeline-zoom"
           name="timeline-zoom"
           className="zoom-range"
-          min={minimumZoom}
-          max={240}
+          min={0}
+          max={1}
           step="any"
-          value={pxPerSecond}
-          onChange={(event) => setManualZoom(Number(event.target.value), minimumZoom)}
+          value={zoomToSlider(pxPerSecond, minimumZoom, maxTimelineZoom())}
+          onChange={(event) => setManualZoom(sliderToZoom(Number(event.target.value), minimumZoom, maxTimelineZoom()), minimumZoom)}
           aria-label="Timeline zoom"
           data-testid="timeline-zoom"
         />
         <button
           type="button"
           className="btn btn-quiet btn-icon zoom-step"
-          disabled={pxPerSecond >= 240}
+          disabled={pxPerSecond >= maxTimelineZoom()}
           data-testid="zoom-in"
           onClick={() => setManualZoom(pxPerSecond * 1.25, minimumZoom)}
           aria-label="Zoom timeline in"
@@ -421,6 +436,9 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
         data-testid="timeline-scroll"
         onScroll={({ currentTarget }) => {
           currentTarget.style.setProperty('--timeline-scroll-left', `${currentTarget.scrollLeft}px`)
+          window.clearTimeout(scrollSaveTimer.current)
+          const left = currentTarget.scrollLeft
+          scrollSaveTimer.current = window.setTimeout(() => setTimelineScrollLeft(left), 200)
         }}
       >
         <div
@@ -555,6 +573,32 @@ export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void
               <div className="track-label" title={track.name}>
                 <Icon name={TRACK_ICONS[track.kind]} size={15} />
                 <span>{trackLabelText(track.name, layoutMode)}</span>
+                {track.kind !== 'text' ? (
+                  <span className="track-mix">
+                    <button
+                      type="button"
+                      className="btn btn-quiet track-mix-btn"
+                      data-testid={`track-mute-${track.id}`}
+                      aria-pressed={Boolean(track.muted)}
+                      aria-label={track.muted ? `Unmute ${track.name}` : `Mute ${track.name}`}
+                      title={track.muted ? 'Unmute track' : 'Mute track'}
+                      onClick={() => toggleTrackMute(track.id)}
+                    >
+                      M
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-quiet track-mix-btn"
+                      data-testid={`track-solo-${track.id}`}
+                      aria-pressed={Boolean(track.solo)}
+                      aria-label={track.solo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
+                      title="Solo track. Alt-click to solo only this track."
+                      onClick={(event) => toggleTrackSolo(track.id, event.altKey)}
+                    >
+                      S
+                    </button>
+                  </span>
+                ) : null}
               </div>
               <div
                 className="track-lane"

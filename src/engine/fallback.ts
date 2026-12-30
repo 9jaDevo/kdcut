@@ -1,3 +1,4 @@
+import { clampClipVolume, isChannelMode } from '../lib/audioMix'
 import { clampFadeDuration, clampFades, sliceFades, supportsVisualFade } from '../lib/fade'
 import { clamp, snapTime } from '../lib/time'
 import { MIN_CLIP_DURATION, type TimelineClip, type TimelineMarker } from '../types'
@@ -69,7 +70,12 @@ function applyPatch(clip: TimelineClip, patch: Partial<TimelineClip>, source: nu
     next.start = Number.isFinite(patch.start) ? Math.max(0, patch.start) : clip.start
   }
   if (patch.volume !== undefined) {
-    next.volume = Number.isFinite(patch.volume) ? clamp(patch.volume, 0, 1) : clip.volume
+    next.volume = Number.isFinite(patch.volume) ? clampClipVolume(patch.volume) : clip.volume
+  }
+  if (patch.channels !== undefined) {
+    if (isChannelMode(patch.channels) && patch.channels !== 'stereo') next.channels = patch.channels
+    else if (isChannelMode(patch.channels)) delete next.channels
+    else next.channels = clip.channels
   }
   if (patch.opacity !== undefined) {
     next.opacity = Number.isFinite(patch.opacity) ? clamp(patch.opacity, 0, 1) : clip.opacity

@@ -108,6 +108,9 @@ fn patch_from_value(value: &Value) -> ClipPatch {
     if let Some(v) = value.get("volume").and_then(Value::as_f64) {
         patch.volume = Some(v);
     }
+    if let Some(channels) = value.get("channels") {
+        patch.channels = Some(channels.as_str().map(ToOwned::to_owned));
+    }
     if let Some(v) = value.get("opacity").and_then(Value::as_f64) {
         patch.opacity = Some(v);
     }

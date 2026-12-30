@@ -24,6 +24,10 @@ pub struct Track {
     pub id: String,
     pub kind: TrackKind,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solo: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,6 +53,8 @@ pub struct TimelineClip {
     pub trim_in: f64,
     pub trim_out: f64,
     pub volume: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<String>,
     pub opacity: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_in_range: Option<[f64; 2]>,

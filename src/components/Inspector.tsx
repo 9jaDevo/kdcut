@@ -1,4 +1,5 @@
 import { useId, useRef } from 'react'
+import { formatVolumeLabel, MAX_CLIP_VOLUME, snapVolumeDetent } from '../lib/audioMix'
 import { CLIP_LABELS } from '../lib/labels'
 import { formatDuration } from '../lib/time'
 import { selectInspectorClip, useProjectStore } from '../store/projectStore'
@@ -19,6 +20,34 @@ interface PercentFieldProps {
   label: string
   value: number
   onChange: (value: number, session?: symbol) => void
+}
+
+function VolumeField({ value, onChange }: { value: number; onChange: (value: number, session?: symbol) => void }) {
+  const fieldId = useId().replace(/:/g, '')
+  const session = useRef<symbol | undefined>(undefined)
+  const label = formatVolumeLabel(value)
+  return (
+    <label className="field" htmlFor={fieldId}>
+      <span className="field-row">
+        Volume
+        <span className="field-value" aria-hidden="true">{label}</span>
+      </span>
+      <Range
+        id={fieldId}
+        name="volume"
+        min={0}
+        max={MAX_CLIP_VOLUME}
+        step={0.01}
+        value={value}
+        aria-label="Volume"
+        aria-valuetext={label}
+        onPointerDown={() => { session.current ??= Symbol() }}
+        onPointerUp={() => { session.current = undefined }}
+        onPointerCancel={() => { session.current = undefined }}
+        onChange={(event) => onChange(snapVolumeDetent(Number(event.target.value)), session.current)}
+      />
+    </label>
+  )
 }
 
 function PercentField({ label, value, onChange }: PercentFieldProps) {
@@ -302,7 +331,27 @@ export function Inspector({ onClose }: { onClose?: () => void } = {}) {
             {clip.kind !== 'text' && clip.kind !== 'image' ? (
               <section className="group">
                 <h3>Sound</h3>
-                <PercentField label="Volume" value={clip.volume} onChange={(volume, session) => updateClip(clip.id, { volume }, session)} />
+                <VolumeField value={clip.volume} onChange={(volume, session) => updateClip(clip.id, { volume }, session)} />
+                {asset?.channelCount === 1 ? (
+                  <p className="hint">This source is mono, so channel mapping is not needed.</p>
+                ) : (
+                  <label className="field" htmlFor="clip-channels">
+                    Channels
+                    <select
+                      id="clip-channels"
+                      name="clip-channels"
+                      data-testid="clip-channels"
+                      value={clip.channels ?? 'stereo'}
+                      onChange={(event) => updateClip(clip.id, { channels: event.target.value as typeof clip.channels })}
+                    >
+                      <option value="stereo">Stereo</option>
+                      <option value="mono">Mono mix (L+R)</option>
+                      <option value="left">Left only</option>
+                      <option value="right">Right only</option>
+                      <option value="swap">Swap L/R</option>
+                    </select>
+                  </label>
+                )}
               </section>
             ) : null}
             {clip.kind !== 'audio' ? (

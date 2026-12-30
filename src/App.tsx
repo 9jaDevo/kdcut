@@ -1,6 +1,8 @@
+import { stepPreviewRate } from './lib/playback'
 import { canDeleteFromButton } from './lib/shortcuts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Header } from './components/Header'
+import { RecoveryDialog } from './components/RecoveryDialog'
 import { Inspector } from './components/Inspector'
 import { MediaBin } from './components/MediaBin'
 import { Preview } from './components/Preview'
@@ -9,12 +11,15 @@ import { ShortcutsModal } from './components/ShortcutsModal'
 import { StatusToast } from './components/StatusToast'
 import { UpdateNotice } from './components/UpdateNotice'
 import { Timeline, type TimelineHandle } from './components/Timeline'
+import { listRecoveryEntries, markSessionActive, markSessionClean, wasUncleanShutdown, type RecoveryEntry } from './lib/recovery'
 import { useLayoutMode } from './lib/useLayoutMode'
 import { loadEngineCore } from './engine/core'
 import { useProjectStore } from './store/projectStore'
 
 export default function App() {
   const [showShortcuts, setShowShortcuts] = useState(false)
+  const [recoveryOffer, setRecoveryOffer] = useState<RecoveryEntry | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [mobileSheet, setMobileSheet] = useState<'media' | 'inspector' | null>(null)
   const layoutMode = useLayoutMode()
   const phone = layoutMode === 'phone'
@@ -38,6 +43,8 @@ export default function App() {
   const jumpToNextMarker = useProjectStore((state) => state.jumpToNextMarker)
   const jumpToEditPoint = useProjectStore((state) => state.jumpToEditPoint)
   const togglePlay = useProjectStore((state) => state.togglePlay)
+  const previewRate = useProjectStore((state) => state.previewRate)
+  const setPreviewRate = useProjectStore((state) => state.setPreviewRate)
   const undo = useProjectStore((state) => state.undo)
   const redo = useProjectStore((state) => state.redo)
   const shuttleBackward = useProjectStore((state) => state.shuttleBackward)
@@ -46,7 +53,16 @@ export default function App() {
   const stepFrame = useProjectStore((state) => state.stepFrame)
 
   useEffect(() => {
-    void hydrate()
+    void hydrate().then(async () => {
+      if (wasUncleanShutdown()) {
+        const entries = await listRecoveryEntries()
+        if (entries[0]) setRecoveryOffer(entries[0])
+      }
+      markSessionActive()
+    })
+    const onHide = () => markSessionClean()
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
   }, [hydrate])
 
   useEffect(() => {
@@ -126,6 +142,12 @@ export default function App() {
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return
 
+      if (event.shiftKey && (event.key === '<' || event.key === '>' || event.key === ',' || event.key === '.')) {
+        event.preventDefault()
+        const direction = event.key === '>' || event.key === '.' ? 1 : -1
+        setPreviewRate(stepPreviewRate(previewRate, direction))
+        return
+      }
       if (event.key === '=' || event.key === '+' || event.key === '-') {
         event.preventDefault()
         timelineRef.current?.zoomAtPlayhead(event.key === '-' ? -1 : 1)
@@ -211,7 +233,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [addMarker, copySelected, deleteMarker, deleteSelected, duplicateSelected, jumpToEditPoint, jumpToNextMarker, jumpToPrevMarker, mobileSheet, pasteClipboard, pausePlayback, phone, redo, selectedMarkerId, showShortcuts, shuttleBackward, shuttleForward, stepFrame, togglePlay, undo])
+  }, [addMarker, copySelected, deleteMarker, deleteSelected, duplicateSelected, jumpToEditPoint, jumpToNextMarker, jumpToPrevMarker, mobileSheet, pasteClipboard, pausePlayback, phone, previewRate, redo, selectedMarkerId, setPreviewRate, showShortcuts, shuttleBackward, shuttleForward, stepFrame, togglePlay, undo])
 
   if (!hydrated) {
     return (
@@ -223,7 +245,7 @@ export default function App() {
 
   return (
     <div className="app-shell" data-testid="app-shell" data-layout={layoutMode}>
-      <Header phone={phone} />
+      <Header phone={phone} onShowHistory={() => setHistoryOpen(true)} />
       <div className="workspace">
         {phone ? null : <MediaBin searchRef={mediaSearchRef} />}
         <Preview />
@@ -297,6 +319,12 @@ export default function App() {
       <StatusToast />
       <UpdateNotice />
       <ShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      <RecoveryDialog
+        offer={recoveryOffer}
+        historyOpen={historyOpen}
+        onCloseOffer={() => setRecoveryOffer(null)}
+        onCloseHistory={() => setHistoryOpen(false)}
+      />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createId } from '../lib/ids'
 import { generateSampleVideoBlob } from '../lib/demo'
+import { writeRecoverySnapshot } from '../lib/recovery'
 import { importMediaBlob, importMediaFile } from '../lib/media'
 import {
   clearProjectSnapshot,
@@ -12,6 +13,8 @@ import {
   type SavedHistoryEntry,
 } from '../lib/persist'
 import { nextEditPoint } from '../lib/editPoints'
+import { isPreviewRate, type PreviewRate } from '../lib/playback'
+import { DEFAULT_PX_PER_SECOND, maxTimelineZoom } from '../lib/layout'
 import { clamp, snapTime } from '../lib/time'
 import { generateToneWav } from '../lib/wav'
 import { clearMediaBlobs, deleteMediaBlob } from '../lib/idb'
@@ -64,7 +67,8 @@ function cloneClips(clips: TimelineClip[]): TimelineClip[] {
 
 type MarkerEdit = { markers: TimelineMarker[]; session?: symbol }
 type SplitEdit = { clips: TimelineClip[]; fromId: string; toId: string }
-type HistoryEntry = SplitEdit | TimelineClip[] | { width: number; height: number } | MarkerEdit
+type TrackEdit = { tracks: Track[] }
+type HistoryEntry = SplitEdit | TimelineClip[] | { width: number; height: number } | MarkerEdit | TrackEdit
 
 function recordMarkers(state: EditorState, session?: symbol) {
   const last = state.past[state.past.length - 1]
@@ -151,9 +155,13 @@ interface EditorState {
   playhead: number
   playing: boolean
   playbackRate: number
+  previewRate: PreviewRate
+  loopPlayback: boolean
   volume: number
   muted: boolean
   pxPerSecond: number
+  zoomMode: 'initial' | 'fit' | 'manual'
+  timelineScrollLeft: number
   hydrated: boolean
   busyLabel: string | null
   exportProgress: number | null
@@ -164,6 +172,8 @@ interface EditorState {
   setPlayhead: (time: number) => void
   setPlaying: (playing: boolean) => void
   togglePlay: () => void
+  toggleLoop: () => void
+  setPreviewRate: (rate: number) => void
   shuttleBackward: () => void
   pausePlayback: () => void
   shuttleForward: () => void
@@ -190,6 +200,8 @@ interface EditorState {
   trimClip: (id: string, edge: 'start' | 'end', time: number) => void
   setClipFade: (id: string, edge: 'in' | 'out', seconds: number) => void
   setClipLabelColor: (hex: string | null) => void
+  toggleTrackMute: (id: string) => void
+  toggleTrackSolo: (id: string, exclusive?: boolean) => void
   splitSelected: () => void
   deleteSelected: () => void
   copySelected: () => void
@@ -200,9 +212,13 @@ interface EditorState {
   redo: () => void
   loadSampleProject: () => Promise<void>
   resetProject: () => Promise<void>
+  resetProjectKeepMedia: () => Promise<void>
   hydrate: () => Promise<void>
   persist: () => void
+  restoreSnapshot: (snapshot: ProjectSnapshot) => Promise<void>
   setPxPerSecond: (value: number, minimum?: number) => void
+  setZoomMode: (mode: 'initial' | 'fit' | 'manual') => void
+  setTimelineScrollLeft: (left: number) => void
   setBusyLabel: (label: string | null) => void
   setExportProgress: (progress: number | null) => void
   setStatusMessage: (message: string | null) => void
@@ -218,6 +234,9 @@ function snapshotFromState(state: EditorState): ProjectSnapshot {
     clips: state.clips,
     tracks: state.tracks,
     markers: state.markers,
+    pxPerSecond: state.pxPerSecond,
+    zoomMode: state.zoomMode === 'fit' ? 'fit' : 'manual',
+    timelineScrollLeft: state.timelineScrollLeft,
   }
 }
 
@@ -227,6 +246,7 @@ function serializeHistoryEntry(entry: HistoryEntry): SavedHistoryEntry {
   if ('fromId' in entry) {
     return { clips: cloneClips(entry.clips), fromId: entry.fromId, toId: entry.toId }
   }
+  if ('tracks' in entry) return { tracks: entry.tracks.map((track) => ({ ...track })) }
   return { width: entry.width, height: entry.height }
 }
 
@@ -284,9 +304,13 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   playhead: 0,
   playing: false,
   playbackRate: 1,
+  previewRate: 1,
+  loopPlayback: false,
   volume: 1,
   muted: false,
-  pxPerSecond: 80,
+  pxPerSecond: DEFAULT_PX_PER_SECOND,
+  zoomMode: 'initial',
+  timelineScrollLeft: 0,
   hydrated: false,
   busyLabel: null,
   exportProgress: null,
@@ -318,10 +342,22 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   togglePlay: () => {
     const { playing, playhead, duration } = get()
     if (!playing && playhead >= duration()) {
-      set({ playhead: 0, playing: true, playbackRate: 1 })
+      set({ playhead: 0, playing: true, playbackRate: get().previewRate })
       return
     }
-    set({ playing: !playing, playbackRate: 1 })
+    set({ playing: !playing, playbackRate: playing ? 1 : get().previewRate })
+  },
+
+  toggleLoop: () => set(({ loopPlayback }) => ({ loopPlayback: !loopPlayback })),
+
+  setPreviewRate: (rate) => {
+    if (!isPreviewRate(rate)) return
+    const { playing, playbackRate } = get()
+    const shuttle = playing && playbackRate !== get().previewRate
+    set({
+      previewRate: rate,
+      playbackRate: shuttle ? playbackRate : playing ? rate : playbackRate,
+    })
   },
 
   shuttleBackward: () => {
@@ -740,6 +776,33 @@ export const useProjectStore = create<EditorState>((set, get) => ({
     })
   },
 
+  toggleTrackMute: (id) => {
+    const state = get()
+    const tracks = state.tracks.map((track) =>
+      track.id === id ? { ...track, muted: !track.muted } : track,
+    )
+    set({
+      tracks,
+      past: appendHistory(state.past, { tracks: state.tracks.map((track) => ({ ...track })) }),
+      future: [],
+    })
+    get().persist()
+  },
+
+  toggleTrackSolo: (id, exclusive = false) => {
+    const state = get()
+    const tracks = state.tracks.map((track) => {
+      if (exclusive) return { ...track, solo: track.id === id }
+      return track.id === id ? { ...track, solo: !track.solo } : track
+    })
+    set({
+      tracks,
+      past: appendHistory(state.past, { tracks: state.tracks.map((track) => ({ ...track })) }),
+      future: [],
+    })
+    get().persist()
+  },
+
   setClipLabelColor: (hex) => {
     set((state) => {
       const selected = state.selectedClipIds.length
@@ -925,6 +988,16 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       get().persist()
       return
     }
+    if ('tracks' in previous) {
+      const current = { tracks: get().tracks.map((track) => ({ ...track })) }
+      set({
+        tracks: previous.tracks.map((track) => ({ ...track })),
+        past: nextPast, future: [current, ...get().future].slice(0, MAX_HISTORY),
+        statusMessage: 'Undid track mix',
+      })
+      get().persist()
+      return
+    }
     if (!Array.isArray(previous)) {
       const { width, height, future } = get()
       const current = { width, height }
@@ -969,6 +1042,16 @@ export const useProjectStore = create<EditorState>((set, get) => ({
         ...restoreMarkers(get(), next),
         past: appendHistory(get().past, current), future: rest,
         statusMessage: 'Redid marker edit',
+      })
+      get().persist()
+      return
+    }
+    if ('tracks' in next) {
+      const current = { tracks: get().tracks.map((track) => ({ ...track })) }
+      set({
+        tracks: next.tracks.map((track) => ({ ...track })),
+        past: appendHistory(get().past, current), future: rest,
+        statusMessage: 'Redid track mix',
       })
       get().persist()
       return
@@ -1107,6 +1190,26 @@ export const useProjectStore = create<EditorState>((set, get) => ({
     }
   },
 
+  resetProjectKeepMedia: async () => {
+    mediaRuntime.dispose()
+    clearProjectSnapshot()
+    set({
+      projectName: 'Untitled project',
+      clips: [],
+      markers: [],
+      past: [],
+      future: [],
+      tracks: DEFAULT_TRACKS,
+      selectedClipId: null,
+      selectedClipIds: [],
+      selectedMarkerId: null,
+      clipboard: [],
+      playhead: 0,
+      playing: false,
+    })
+    get().persist()
+  },
+
   resetProject: async () => {
     mediaRuntime.dispose()
     for (const asset of get().assets) {
@@ -1149,18 +1252,61 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       tracks: snapshot.tracks.length > 0 ? snapshot.tracks : DEFAULT_TRACKS,
       past: history?.past ?? [],
       future: history?.future ?? [],
+      pxPerSecond: snapshot.pxPerSecond
+        ? clamp(snapshot.pxPerSecond, 1, maxTimelineZoom())
+        : DEFAULT_PX_PER_SECOND,
+      zoomMode: snapshot.zoomMode ?? 'initial',
+      timelineScrollLeft: snapshot.timelineScrollLeft ?? 0,
       hydrated: true,
       statusMessage: assets.length > 0 || snapshot.clips.length > 0 ? 'Restored local project' : null,
     })
   },
 
   persist: () => {
-    const saved = saveProjectSnapshot(snapshotFromState(get()))
-    if (saved) saveProjectHistory(historyFromState(get()))
+    const snapshot = snapshotFromState(get())
+    const saved = saveProjectSnapshot(snapshot)
+    if (saved) {
+      saveProjectHistory(historyFromState(get()))
+      void writeRecoverySnapshot(snapshot)
+    }
     set({ saveFailed: !saved })
   },
 
-  setPxPerSecond: (value, minimum = 20) => set({ pxPerSecond: clamp(value, minimum, 240) }),
+  restoreSnapshot: async (snapshot) => {
+    const assets = await rehydrateAssets(snapshot.assets)
+    set({
+      projectName: snapshot.projectName,
+      width: snapshot.width,
+      height: snapshot.height,
+      assets,
+      clips: snapshot.clips.filter((clip) => !clip.assetId || assets.some((asset) => asset.id === clip.assetId) || clip.kind === 'generated' || clip.kind === 'text'),
+      markers: snapshot.markers ?? [],
+      tracks: snapshot.tracks.length > 0 ? snapshot.tracks : DEFAULT_TRACKS,
+      pxPerSecond: snapshot.pxPerSecond ?? get().pxPerSecond,
+      zoomMode: snapshot.zoomMode ?? get().zoomMode,
+      selectedClipId: null,
+      selectedClipIds: [],
+      selectedMarkerId: null,
+      statusMessage: 'Restored recovery snapshot',
+    })
+    get().persist()
+  },
+
+  setPxPerSecond: (value, minimum = 20) => {
+    set({ pxPerSecond: clamp(value, minimum, maxTimelineZoom()) })
+    get().persist()
+  },
+  setZoomMode: (zoomMode) => {
+    if (get().zoomMode === zoomMode) return
+    set({ zoomMode })
+    get().persist()
+  },
+  setTimelineScrollLeft: (timelineScrollLeft) => {
+    const next = Math.max(0, timelineScrollLeft)
+    if (get().timelineScrollLeft === next) return
+    set({ timelineScrollLeft: next })
+    get().persist()
+  },
 
   setBusyLabel: (busyLabel) => set({ busyLabel }),
   setExportProgress: (exportProgress) => set({ exportProgress }),
