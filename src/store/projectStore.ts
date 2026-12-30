@@ -410,13 +410,18 @@ export const useProjectStore = create<EditorState>((set, get) => ({
   },
 
   jumpToPrevMarker: () => {
-    const { markers, playhead } = get()
+    const { markers, playhead, selectedClipId, selectedClipIds } = get()
     const prev = [...markers]
       .sort((a, b) => a.time - b.time)
       .reverse()
       .find((marker) => marker.time < playhead - 0.01)
     if (!prev) return
-    set({ playing: false, playbackRate: 1, playhead: prev.time, selectedMarkerId: prev.id, selectedClipId: null, selectedClipIds: [] })
+    set({
+      playing: false,
+      playbackRate: 1,
+      playhead: prev.time,
+      selectedMarkerId: selectedClipId || selectedClipIds.length ? null : prev.id,
+    })
   },
 
   jumpToEditPoint: (direction) => {
@@ -428,13 +433,11 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       playbackRate: 1,
       playhead: clamp(target, 0, duration()),
       selectedMarkerId: null,
-      selectedClipId: null,
-      selectedClipIds: [],
     })
   },
 
   jumpToNextMarker: () => {
-    const { markers, playhead, duration } = get()
+    const { markers, playhead, duration, selectedClipId, selectedClipIds } = get()
     const next = [...markers]
       .sort((a, b) => a.time - b.time)
       .find((marker) => marker.time > playhead + 0.01)
@@ -443,9 +446,7 @@ export const useProjectStore = create<EditorState>((set, get) => ({
       playing: false,
       playbackRate: 1,
       playhead: clamp(next.time, 0, duration()),
-      selectedMarkerId: next.id,
-      selectedClipId: null,
-      selectedClipIds: [],
+      selectedMarkerId: selectedClipId || selectedClipIds.length ? null : next.id,
     })
   },
 
